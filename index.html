@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="zh-TW" data-font-size="normal">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>靜聽筆記 QuietSub — 雙語影片逐字稿與重點整理</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- 頂部極簡導覽列 -->
+  <header class="site-header no-print">
+    <div class="header-inner">
+      <div class="brand">
+        <h1 class="brand-title">靜聽筆記 <span>QuietSub</span></h1>
+        <p class="brand-desc">為聽障與外語學習者設計的影片雙語字幕、重點整理與雲端筆記站</p>
+      </div>
+
+      <div class="header-controls">
+        <div class="font-switcher" role="group" aria-label="字幕字體大小切換">
+          <span class="control-caption">閱讀字級</span>
+          <button type="button" class="seg-btn active" data-size="normal">標準</button>
+          <button type="button" class="seg-btn" data-size="large">大字</button>
+          <button type="button" class="seg-btn" data-size="xlarge">特大</button>
+        </div>
+
+        <button type="button" class="btn-outline" id="openGrabberBtn">
+          eeclass 一鍵抓片工具
+        </button>
+
+        <div class="sync-status" id="syncStatus" title="雲端資料庫連線狀態">
+          <span class="status-dot" id="syncDot"></span>
+          <span id="syncText">連線資料庫中</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- 主要雙欄工作區 -->
+  <main class="workspace">
+    <!-- 左欄：影片上傳 / 互動播放器 ＋ Firebase 雲端筆記庫 -->
+    <section class="left-column no-print">
+      <!-- 區塊 1：上傳影片或音檔 -->
+      <div class="panel upload-panel" id="uploadPanel">
+        <div class="panel-head">
+          <h2>匯入課程影片或音檔</h2>
+          <span class="panel-meta">支援 MP4 / WebM / MOV / MP3 / M4A / WAV</span>
+        </div>
+
+        <div class="title-field">
+          <label for="noteTitleInput">筆記標題（選填，留空將由 AI 自動命名）</label>
+          <input
+            type="text"
+            id="noteTitleInput"
+            placeholder="例如：Unit 7 課堂英文影片 — 氣候與農業"
+            maxlength="60"
+          />
+        </div>
+
+        <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="點擊或拖曳影片檔案至此處上傳">
+          <input
+            type="file"
+            id="mediaFileInput"
+            accept="video/*,audio/*,.mp4,.webm,.mov,.mp3,.m4a,.wav"
+            hidden
+          />
+          <p class="dropzone-main">點擊選擇檔案，或將課程影片直接拖曳到這裡</p>
+          <p class="dropzone-sub">影片將在瀏覽器端自動壓縮成輕量音軌並分段分析，無需擔心大檔失敗</p>
+        </div>
+
+        <!-- 分析進度顯示區 -->
+        <div class="progress-box hidden" id="progressBox" aria-live="polite">
+          <div class="progress-row">
+            <span id="progressLabel">準備處理檔案...</span>
+            <span id="progressPercent">0%</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="progressFill"></div>
+          </div>
+        </div>
+
+        <!-- 錯誤提示區 -->
+        <div class="error-box hidden" id="errorBox" role="alert"></div>
+      </div>
+
+      <!-- 區塊 2：互動影片播放器（載入影片後顯示） -->
+      <div class="panel player-panel hidden" id="playerPanel">
+        <div class="panel-head">
+          <h2>同步播放與即時大字字幕</h2>
+          <button type="button" class="btn-text" id="replaceMediaBtn">更換影片</button>
+        </div>
+
+        <div class="video-frame">
+          <video id="videoPlayer" controls playsinline></video>
+        </div>
+
+        <!-- 聽障友善：影片下方高對比同步雙語字幕條 -->
+        <div class="live-caption-bar" id="liveCaptionBar" aria-live="polite">
+          <p class="live-en" id="liveCaptionEn">播放影片或點擊右側任意字幕句，即可同步跳轉顯示</p>
+          <p class="live-zh" id="liveCaptionZh">高對比雙語字幕將隨影片進度自動捲動與標示</p>
+        </div>
+
+        <div class="speed-bar">
+          <span class="control-caption">播放倍速</span>
+          <div class="speed-group" role="group" aria-label="播放速度控制">
+            <button type="button" class="seg-btn" data-rate="0.75">0.75x</button>
+            <button type="button" class="seg-btn active" data-rate="1">1.0x</button>
+            <button type="button" class="seg-btn" data-rate="1.25">1.25x</button>
+            <button type="button" class="seg-btn" data-rate="1.5">1.5x</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 區塊 3：Firebase 雲端筆記庫 -->
+      <div class="panel library-panel">
+        <div class="panel-head">
+          <h2>雲端學習筆記庫</h2>
+          <span class="panel-meta" id="libraryCount">0 份筆記</span>
+        </div>
+
+        <div class="library-search">
+          <input
+            type="search"
+            id="librarySearchInput"
+            placeholder="搜尋已儲存的影片標題或重點..."
+            aria-label="搜尋雲端筆記"
+          />
+        </div>
+
+        <ul class="note-list" id="noteList"></ul>
+
+        <div class="library-empty hidden" id="libraryEmpty">
+          <p>雲端筆記庫目前尚無資料。</p>
+          <button type="button" class="btn-outline" id="loadSampleBtn">載入示範英文課筆記體驗</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 右欄：雙語逐字稿 / 重點與單字 / 協作學習備註 ＋ 匯出列印 -->
+    <section class="right-column">
+      <article class="study-sheet" id="studySheet">
+        <!-- 筆記標題與操作列 -->
+        <div class="sheet-header">
+          <div class="sheet-title-wrap">
+            <h2 id="activeNoteTitle">請上傳課程影片，或從左側點選雲端筆記</h2>
+            <p class="sheet-meta" id="activeNoteMeta">支援逐句點擊跳轉、雙語對照、單字表整理與 A4 講義列印</p>
+          </div>
+
+          <div class="sheet-actions no-print">
+            <button type="button" class="btn-outline" id="likeNoteBtn" disabled>
+              有幫助 <span id="likeCount">0</span>
+            </button>
+            <button type="button" class="btn-outline" id="copyMdBtn" disabled>
+              複製 Markdown
+            </button>
+            <button type="button" class="btn-primary" id="printPdfBtn" disabled>
+              列印 A4 講義
+            </button>
+          </div>
+        </div>
+
+        <!-- 內容頁籤列 -->
+        <div class="tab-bar no-print" role="tablist">
+          <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="transcript">
+            雙語逐字稿
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="summary">
+            重點與單字整理
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="memos">
+            課堂補充筆記 <span class="tab-count" id="memoCount">0</span>
+          </button>
+        </div>
+
+        <!-- 頁籤一：雙語逐字稿 -->
+        <div class="tab-panel active" id="tab-transcript">
+          <div class="transcript-toolbar no-print">
+            <div class="lang-switcher" role="group" aria-label="字幕顯示語言">
+              <button type="button" class="seg-btn active" data-lang="both">中英雙語</button>
+              <button type="button" class="seg-btn" data-lang="en">僅看英文</button>
+              <button type="button" class="seg-btn" data-lang="zh">僅看中文</button>
+            </div>
+            <input
+              type="search"
+              id="transcriptSearchInput"
+              class="inline-search"
+              placeholder="在逐字稿中搜尋關鍵字..."
+              aria-label="在逐字稿中搜尋關鍵字"
+            />
+          </div>
+
+          <div class="transcript-list" id="transcriptList">
+            <div class="empty-reading">
+              <p>這裡將顯示清楚分段的時間軸雙語逐字稿。</p>
+              <p class="muted">點擊左側「載入示範英文課筆記體驗」，即可立即預覽完整互動字幕與重點整理效果。</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- 頁籤二：重點整理與核心單字（列印時會與逐字稿一併整齊輸出） -->
+        <div class="tab-panel print-always" id="tab-summary">
+          <div id="summaryContent" class="summary-content">
+            <div class="empty-reading">
+              <p>完成影片分析後，系統會自動在此整理白話核心摘要、條列考點、核心單字表與自我檢測題。</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- 頁籤三：課堂即時補充備註（寫入 Firebase Realtime Database） -->
+        <div class="tab-panel no-print" id="tab-memos">
+          <form class="memo-form" id="memoForm">
+            <div class="memo-inputs">
+              <input
+                type="text"
+                id="memoAuthorInput"
+                placeholder="你的名字或暱稱（選填，預設為同學）"
+                maxlength="20"
+              />
+              <textarea
+                id="memoBodyInput"
+                rows="2"
+                placeholder="記錄老師上課強調的考點、疑惑或補充說明，送出後即時同步給大家..."
+                maxlength="300"
+                required
+              ></textarea>
+            </div>
+            <button type="submit" class="btn-primary" id="submitMemoBtn" disabled>
+              同步至雲端筆記
+            </button>
+          </form>
+
+          <ul class="memo-list" id="memoList"></ul>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <!-- eeclass 一鍵抓片書籤小工具彈窗 -->
+  <dialog class="modal-dialog" id="grabberDialog" aria-labelledby="grabberTitle">
+    <div class="modal-head">
+      <h2 id="grabberTitle">eeclass 一鍵抓片書籤小工具</h2>
+      <button type="button" class="btn-text" id="closeGrabberBtn" aria-label="關閉視窗">關閉</button>
+    </div>
+
+    <div class="modal-body">
+      <p class="modal-intro">
+        由於學校 eeclass 平台需要個人帳號登入驗證，外部網站無法直接讀取校內影片。透過以下免安裝的瀏覽器書籤工具，以後看到英文課影片只需點一下書籤，即可直接找出影片載點，不再需要打開複雜的 F12 開發者後台。
+      </p>
+
+      <div class="bookmarklet-box">
+        <p class="bookmarklet-hint">步驟 1：將下方按鈕<strong>直接用滑鼠按住拖曳</strong>到瀏覽器上方的「書籤列」</p>
+        <a href="#" id="bookmarkletLink" class="bookmarklet-btn" draggable="true">
+          抓取 eeclass 影片
+        </a>
+        <button type="button" class="btn-text" id="copyBookmarkletBtn">若看不到書籤列，點此複製程式碼手動新增書籤</button>
+      </div>
+
+      <ol class="guide-steps">
+        <li>打開瀏覽器書籤列（Windows 快捷鍵 <code>Ctrl + Shift + B</code>）。</li>
+        <li>將上方深綠色按鈕拖進書籤列中存放。</li>
+        <li>回到 <strong>eeclass 課程影片頁面</strong>，先按下影片播放 1 秒鐘，再點一下書籤列上的「抓取 eeclass 影片」。</li>
+        <li>畫面右上角會自動列出偵測到的影片來源，點擊「下載影片」後，直接拖進「靜聽筆記」就能產出雙語逐字稿與重點講義。</li>
+      </ol>
+    </div>
+  </dialog>
+
+  <!-- 本機測試選用設定檔（已被 .gitignore 排除，若檔案不存在不會影響 Vercel 運作） -->
+  <script src="config.js" onerror="void 0"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
