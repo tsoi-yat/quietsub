@@ -1,0 +1,10 @@
+{
+  "name": "quietsub-final-project",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "靜聽筆記 QuietSub — 聽障友善雙語影片逐字稿、重點整理與 Firebase 雲端筆記工具",
+  "dependencies": {
+    "@google/genai": "^2.3.0"
+  }
+}
