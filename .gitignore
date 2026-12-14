@@ -1,0 +1,11 @@
+# 敏感金鑰與本機設定檔（絕對不上傳 GitHub）
+config.js
+.env
+.env.local
+.env.*.local
+
+# 系統與套件目錄
+node_modules/
+.vercel/
+.DS_Store
+Thumbs.db
