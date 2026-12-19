@@ -33,8 +33,8 @@ function parseJsonSafely(rawText) {
   return JSON.parse(cleaned);
 }
 
-async function runTranscription(client, model, prompt, audioBase64, mimeType) {
-  return client.interactions.create({
+async function runTranscription(client, model, prompt, audioBase64, mimeType, useMinimalThinking = true) {
+  const payload = {
     model,
     store: false,
     input: [
@@ -46,7 +46,11 @@ async function runTranscription(client, model, prompt, audioBase64, mimeType) {
       mime_type: "application/json",
       schema: TRANSCRIPT_SCHEMA
     }
-  });
+  };
+  if (useMinimalThinking) {
+    payload.generation_config = { thinking_level: "minimal" };
+  }
+  return client.interactions.create(payload);
 }
 
 export default async function handler(req, res) {
@@ -67,7 +71,7 @@ export default async function handler(req, res) {
       audioBase64,
       mimeType = "audio/wav",
       chunkOffsetSec = 0,
-      chunkDurationSec = 90
+      chunkDurationSec = 45
     } = body;
 
     if (!audioBase64) {
@@ -75,33 +79,45 @@ export default async function handler(req, res) {
     }
 
     const client = new GoogleGenAI({ apiKey });
-    const primaryModel = process.env.GEMINI_MODEL || "gemini-3.8-flash";
-    const fallbackModel = "gemini-flash-latest";
+    // 優先使用低延遲多模態模型並關閉冗長思考，避免 504 逾時
+    const candidates = [
+      { model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite", minimal: true },
+      { model: "gemini-3.8-flash", minimal: true },
+      { model: "gemini-flash-latest", minimal: false }
+    ];
 
     const prompt = [
-      "你是一位專門協助聽障大學生與英文學習者的專業雙語字幕聽打員。",
-      `這是一段長度約 ${Math.round(chunkDurationSec)} 秒的課堂影片音軌。`,
-      "請仔細聆聽語音，逐句切分成好閱讀的字幕段落（每句約 4 到 10 秒），輸出標準 JSON：",
-      "1. start / end：相對於「這一段音檔開頭 (0 秒)」的準確起訖秒數（數字，可含 1 位小數，不可超過本段總長度）。",
-      "2. en：忠實且正確拼寫的原文逐字稿（修正口吃贅字但保留完整原意）。",
-      "3. zh：貼近台灣慣用語氣的繁體中文翻譯，讓聽障學生只看字幕也能完全聽懂老師與影片內容。",
-      "若該段音軌完全沒有人聲，請回傳空的 segments 陣列。"
+      "你是協助聽障大學生與英文學習者的專業雙語字幕聽打員。",
+      `這是一段長度約 ${Math.max(1, Math.round(chunkDurationSec))} 秒的課堂音軌。`,
+      "請快速且準確地聆聽語音，逐句切分成好閱讀的字幕段落（每句約 4 到 10 秒），輸出 JSON：",
+      "1. start / end：相對於本段音檔開頭 (0 秒) 的準確起訖秒數（數字，不可超過本段總長度）。",
+      "2. en：忠實且正確拼寫的原文逐字稿。",
+      "3. zh：自然流暢的台灣繁體中文翻譯。",
+      "若完全沒有人聲，請回傳空的 segments 陣列。"
     ].join("\n");
 
-    let interaction;
-    try {
-      interaction = await runTranscription(client, primaryModel, prompt, audioBase64, mimeType);
-    } catch (firstErr) {
-      if (primaryModel !== fallbackModel) {
-        interaction = await runTranscription(client, fallbackModel, prompt, audioBase64, mimeType);
-      } else {
-        throw firstErr;
+    let interaction = null;
+    let lastError = null;
+    let usedModel = "";
+
+    for (const c of candidates) {
+      try {
+        interaction = await runTranscription(client, c.model, prompt, audioBase64, mimeType, c.minimal);
+        usedModel = c.model;
+        break;
+      } catch (err) {
+        lastError = err;
+        console.warn(`[/api/analyze] Model ${c.model} failed:`, err?.message);
       }
+    }
+
+    if (!interaction) {
+      throw lastError || new Error("所有可用模型均無法完成轉錄");
     }
 
     const parsed = parseJsonSafely(interaction.output_text);
     const offset = Number(chunkOffsetSec) || 0;
-    const maxLocal = Number(chunkDurationSec) || 90;
+    const maxLocal = Math.max(1, Number(chunkDurationSec) || 45);
 
     const segments = Array.isArray(parsed.segments)
       ? parsed.segments
@@ -118,7 +134,7 @@ export default async function handler(req, res) {
           })
       : [];
 
-    return res.status(200).json({ segments });
+    return res.status(200).json({ segments, model: usedModel });
   } catch (err) {
     console.error("[/api/analyze] Error:", err);
     return res.status(500).json({
