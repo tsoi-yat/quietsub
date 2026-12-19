@@ -332,27 +332,41 @@ async function handleMediaFile(file) {
       setProgress(msg, ratio * 0.3);
     });
 
-    // 步驟 B：逐段送到 Vercel 安全後端呼叫 Gemini 聽打雙語字幕
+    // 步驟 B：逐段送到 Vercel 安全後端呼叫 Gemini 聽打雙語字幕（內建短暫逾時自動重試機制）
     const allSegments = [];
     for (let i = 0; i < chunks.length; i++) {
       const chunk = chunks[i];
       const stepRatio = 0.3 + (i / chunks.length) * 0.5;
       setProgress(`AI 正在聆聽並轉錄第 ${i + 1} / ${chunks.length} 段音軌...`, stepRatio);
 
-      const res = await fetch("/api/analyze", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          audioBase64: chunk.base64,
-          mimeType: chunk.mimeType,
-          chunkOffsetSec: chunk.offsetSec,
-          chunkDurationSec: chunk.durationSec
-        })
-      });
+      let data = null;
+      let lastErrMsg = "";
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        if (attempt === 2) {
+          setProgress(`第 ${i + 1} 段回應較慢，自動重試中...`, stepRatio);
+        }
+        const res = await fetch("/api/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            audioBase64: chunk.base64,
+            mimeType: chunk.mimeType,
+            chunkOffsetSec: chunk.offsetSec,
+            chunkDurationSec: chunk.durationSec
+          })
+        });
 
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || `轉錄服務回傳錯誤（狀態碼 ${res.status}）`);
+        const parsed = await res.json().catch(() => ({}));
+        if (res.ok) {
+          data = parsed;
+          break;
+        }
+        lastErrMsg = parsed.error || `轉錄服務回傳錯誤（狀態碼 ${res.status}）`;
+        if (![502, 503, 504, 429].includes(res.status)) break;
+      }
+
+      if (!data) {
+        throw new Error(lastErrMsg || "音軌轉錄失敗");
       }
 
       if (Array.isArray(data.segments)) {
