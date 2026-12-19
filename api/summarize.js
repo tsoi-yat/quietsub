@@ -14,7 +14,7 @@ const SUMMARY_SCHEMA = {
     },
     vocab: {
       type: "array",
-      description: "6 到 10 個本影片最值得背誦的英文關鍵單字或片語",
+      description: "5 到 8 個本影片最值得背誦的英文關鍵單字或片語",
       items: {
         type: "object",
         properties: {
@@ -50,8 +50,8 @@ function parseJsonSafely(rawText) {
   return JSON.parse(cleaned);
 }
 
-async function runSummary(client, model, prompt) {
-  return client.interactions.create({
+async function runSummary(client, model, prompt, useMinimalThinking = true) {
+  const payload = {
     model,
     store: false,
     input: prompt,
@@ -60,7 +60,11 @@ async function runSummary(client, model, prompt) {
       mime_type: "application/json",
       schema: SUMMARY_SCHEMA
     }
-  });
+  };
+  if (useMinimalThinking) {
+    payload.generation_config = { thinking_level: "minimal" };
+  }
+  return client.interactions.create(payload);
 }
 
 export default async function handler(req, res) {
@@ -82,8 +86,11 @@ export default async function handler(req, res) {
     }
 
     const client = new GoogleGenAI({ apiKey });
-    const primaryModel = process.env.GEMINI_MODEL || "gemini-3.8-flash";
-    const fallbackModel = "gemini-flash-latest";
+    const candidates = [
+      { model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite", minimal: true },
+      { model: "gemini-3.8-flash", minimal: true },
+      { model: "gemini-flash-latest", minimal: false }
+    ];
 
     const prompt = [
       "你是一位親切且擅長整理大學英文課重點的助教，協助聽障與英文程度中級以下的學生快速吸收課程影片內容。",
@@ -91,22 +98,28 @@ export default async function handler(req, res) {
       "請根據以下影片逐字稿，用清楚、好懂的「台灣繁體中文」產出結構化複習講義（JSON 格式）：",
       "- overview：2~3 句核心大意，讓人 10 秒抓到主題。",
       "- keyPoints：4~6 點具體重點，不要寫空泛廢話。",
-      "- vocab：挑選 6~10 個影片中真正出現且考試實用的關鍵英文單字／片語，例句控制在 B2 程度以下、生活好懂。",
+      "- vocab：挑選 5~8 個影片中真正出現且實用的關鍵英文單字／片語，例句控制在 B2 程度以下、生活好懂。",
       "- studyQuestions：2~3 題觀念小測驗與簡短解答。",
       "",
       "=== 逐字稿內容 ===",
-      transcriptText.slice(0, 28000)
+      transcriptText.slice(0, 24000)
     ].join("\n");
 
-    let interaction;
-    try {
-      interaction = await runSummary(client, primaryModel, prompt);
-    } catch (firstErr) {
-      if (primaryModel !== fallbackModel) {
-        interaction = await runSummary(client, fallbackModel, prompt);
-      } else {
-        throw firstErr;
+    let interaction = null;
+    let lastError = null;
+
+    for (const c of candidates) {
+      try {
+        interaction = await runSummary(client, c.model, prompt, c.minimal);
+        break;
+      } catch (err) {
+        lastError = err;
+        console.warn(`[/api/summarize] Model ${c.model} failed:`, err?.message);
       }
+    }
+
+    if (!interaction) {
+      throw lastError || new Error("重點整理生成失敗");
     }
 
     const parsed = parseJsonSafely(interaction.output_text);
