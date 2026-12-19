@@ -2,8 +2,8 @@
 // 目的：將動輒數十 MB 的 .mp4 課程影片在本地端轉為輕量 12kHz 單聲道 WAV 音軌，
 // 並自動切成每段 90 秒（約 2.1MB），完美突破 Vercel 免費版 4.5MB 單次上傳限制。
 
-const TARGET_SAMPLE_RATE = 12000;
-const CHUNK_SECONDS = 90;
+const TARGET_SAMPLE_RATE = 8000;
+const CHUNK_SECONDS = 45;
 
 function writeString(view, offset, str) {
   for (let i = 0; i < str.length; i++) {
